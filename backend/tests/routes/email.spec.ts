@@ -1,14 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import request from 'supertest'
-import express, { Request, Response, NextFunction } from 'express'
+import express from 'express'
+import type { Request, Response, NextFunction } from 'express'
+import type { SentMessageInfo } from 'nodemailer'
 import emailRouter from '../../src/routes/email'
 import * as emailService from '../../src/services/emailService'
 
 // Mock the rate limiter to avoid rate limiting in tests
-vi.mock('../middleware/rateLimiter.js', () => ({
+vi.mock('../../src/middleware/rateLimiter.js', () => ({
 	emailRateLimiter: (_req: Request, _res: Response, next: NextFunction) =>
 		next(),
 }))
+
+const mockInfo: SentMessageInfo = {
+	messageId: 'test-message-id',
+	envelope: { from: 'sender@example.com', to: ['recipient@example.com'] },
+	accepted: ['recipient@example.com'],
+}
 
 describe('Email Route', () => {
 	let app: express.Application
@@ -22,11 +30,6 @@ describe('Email Route', () => {
 
 	describe('POST /send-email', () => {
 		it('should send email successfully with valid data', async () => {
-			const mockInfo = {
-				messageId: 'test-message-id',
-				accepted: ['recipient@example.com'],
-			}
-
 			vi.spyOn(emailService, 'sendEmail').mockResolvedValue(mockInfo)
 
 			const response = await request(app).post('/api/send-email').send({
@@ -79,7 +82,6 @@ describe('Email Route', () => {
 		})
 
 		it('should handle all required fields', async () => {
-			const mockInfo = { messageId: 'test-id' }
 			vi.spyOn(emailService, 'sendEmail').mockResolvedValue(mockInfo)
 
 			const emailData = {
@@ -97,7 +99,6 @@ describe('Email Route', () => {
 		})
 
 		it('should handle special characters in message', async () => {
-			const mockInfo = { messageId: 'test-id' }
 			vi.spyOn(emailService, 'sendEmail').mockResolvedValue(mockInfo)
 
 			const response = await request(app).post('/api/send-email').send({
@@ -115,7 +116,6 @@ describe('Email Route', () => {
 		})
 
 		it('should handle long messages', async () => {
-			const mockInfo = { messageId: 'test-id' }
 			vi.spyOn(emailService, 'sendEmail').mockResolvedValue(mockInfo)
 
 			const longMessage = 'A'.repeat(5000)
@@ -158,12 +158,11 @@ describe('Email Route', () => {
 		})
 
 		it('should return messageId in successful response', async () => {
-			const mockInfo = {
+			vi.spyOn(emailService, 'sendEmail').mockResolvedValue({
+				...mockInfo,
 				messageId: 'unique-message-id-12345',
-				accepted: ['test@example.com'],
 				response: '250 OK',
-			}
-			vi.spyOn(emailService, 'sendEmail').mockResolvedValue(mockInfo)
+			})
 
 			const response = await request(app).post('/api/send-email').send({
 				from: 'sender@example.com',

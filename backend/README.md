@@ -147,6 +147,8 @@ npm run test
 npm run test:coverage
 ```
 
+For a single run without coverage, use `npm test -- --run`. The Supertest integration tests require access to ephemeral localhost ports.
+
 ### Test Structure
 
 - **Test files**: Place `*.spec.ts` or `*.test.ts` files in `tests/` directory
@@ -245,6 +247,8 @@ GET /api/health
 ```
 
 Returns server health status, timestamp, version, and email service verification.
+Each uncached health check makes one SMTP verification attempt. Startup
+verification allows up to two retries, with a 1.5-second delay before each retry.
 
 **Response:**
 
@@ -267,6 +271,8 @@ POST /api/send-email
 ```
 
 Send contact form email. Rate limited to 10 requests per 15 minutes per IP.
+If SMTP sending fails, the backend allows up to two retries, with a 1.5-second
+delay before each retry.
 
 **Request Body:**
 

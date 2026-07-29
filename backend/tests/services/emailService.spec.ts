@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import nodemailer from 'nodemailer'
-import type { Transporter } from 'nodemailer'
+import type { SendMailOptions, SentMessageInfo, Transporter } from 'nodemailer'
 import {
 	createTransporter,
 	verifyEmailConnection,
 	sendEmail,
+	getEmailHealth,
+	resetEmailHealthCache,
 } from '../../src/services/emailService'
 import { config } from '../../src/config/env.js'
 
@@ -28,12 +30,15 @@ describe('emailService', () => {
 			const transporter = createTransporter()
 
 			expect(nodemailer.createTransport).toHaveBeenCalledWith({
+				pool: true,
+				maxConnections: 1,
+				maxMessages: Infinity,
 				host: config.email.host,
 				port: config.email.port,
 				requireTLS: config.email.requireTLS,
-				connectionTimeout: 5000,
-				greetingTimeout: 5000,
-				socketTimeout: 10000,
+				connectionTimeout: 10000,
+				greetingTimeout: 10000,
+				socketTimeout: 20000,
 				auth: {
 					user: config.email.user,
 					pass: config.email.password,
@@ -41,7 +46,6 @@ describe('emailService', () => {
 				tls: {
 					servername: config.email.host,
 					rejectUnauthorized: config.email.tlsRejectUnauthorized,
-					session: false,
 				},
 			})
 			expect(transporter).toBe(mockTransporter)
@@ -104,7 +108,7 @@ describe('emailService', () => {
 				const responseTime = await promise
 
 				expect(mockTransporter.verify).toHaveBeenCalledTimes(2)
-				expect(typeof responseTime).toBe('number')
+				expect(responseTime).toBe(1500)
 			})
 
 			it('should exhaust all retries and throw the last error', async () => {
@@ -129,23 +133,45 @@ describe('emailService', () => {
 				).rejects.toThrow('Connection failed')
 				expect(mockTransporter.verify).toHaveBeenCalledTimes(1)
 			})
+
+			it.each([-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY])(
+				'should reject an invalid retry count (%s) before verifying',
+				async (maxRetries) => {
+					await expect(
+						verifyEmailConnection(mockTransporter, 5000, maxRetries)
+					).rejects.toThrow(RangeError)
+					expect(mockTransporter.verify).not.toHaveBeenCalled()
+				}
+			)
 		})
 	})
 
 	describe('sendEmail', () => {
-		let mockTransporter: Transporter
+		const sentMessage: SentMessageInfo = {
+			messageId: 'test-message-id',
+			envelope: { from: 'sender@example.com', to: ['test@example.com'] },
+			accepted: ['test@example.com'],
+		}
+		const sendMail =
+			vi.fn<(options: SendMailOptions) => Promise<SentMessageInfo>>()
+		const mockTransporter = {
+			verify: vi.fn().mockResolvedValue(true),
+			sendMail,
+			close: vi.fn(),
+		}
 
-		beforeEach(() => {
+		beforeEach(async () => {
 			vi.clearAllMocks()
-			mockTransporter = {
-				verify: vi.fn().mockResolvedValue(true),
-				sendMail: vi.fn().mockResolvedValue({
-					messageId: 'test-message-id',
-					accepted: ['test@example.com'],
-				}),
-			} as unknown as Transporter
-
-			vi.mocked(nodemailer.createTransport).mockReturnValue(mockTransporter)
+			resetEmailHealthCache()
+			sendMail.mockReset().mockResolvedValue(sentMessage)
+			const { createTransport } =
+				await vi.importActual<typeof import('nodemailer')>('nodemailer')
+			vi.mocked(nodemailer.createTransport).mockReturnValue(
+				Object.assign(
+					createTransport({ host: 'smtp.test.invalid' }),
+					mockTransporter
+				)
+			)
 		})
 
 		it('should send email with correct parameters', async () => {
@@ -180,7 +206,7 @@ describe('emailService', () => {
 
 		it('should throw error when sending fails on all attempts', async () => {
 			const error = new Error('Send failed')
-			vi.mocked(mockTransporter.sendMail).mockRejectedValue(error)
+			sendMail.mockRejectedValue(error)
 
 			const emailParams = {
 				from: 'sender@example.com',
@@ -218,46 +244,117 @@ describe('emailService', () => {
 				vi.useRealTimers()
 			})
 
-			it('should succeed on a subsequent attempt after a transient failure', async () => {
-				vi.mocked(mockTransporter.sendMail)
-					.mockRejectedValueOnce(new Error('Transient TLS error'))
-					.mockResolvedValueOnce({
-						messageId: 'test-message-id',
-						accepted: ['test@example.com'],
-					})
+			it('should wait for a send failure and the retry delay before attempting another send', async () => {
+				sendMail.mockImplementationOnce(
+					() =>
+						new Promise((_resolve, reject) => {
+							setTimeout(() => reject(new Error('Transient TLS error')), 100)
+						})
+				)
 
 				const promise = sendEmail({
 					from: 'sender@example.com',
 					message: 'Test message',
 					project: 'Test',
 				})
-				await vi.advanceTimersByTimeAsync(1500)
+				await vi.advanceTimersByTimeAsync(1599)
+				expect(sendMail).toHaveBeenCalledTimes(1)
+				await vi.advanceTimersByTimeAsync(1)
 
 				const result = await promise
 
-				expect(nodemailer.createTransport).toHaveBeenCalledTimes(2)
+				// The pooled connection is created once and reused across retries.
+				expect(nodemailer.createTransport).toHaveBeenCalledTimes(1)
 				expect(mockTransporter.sendMail).toHaveBeenCalledTimes(2)
 				expect(result).toHaveProperty('messageId', 'test-message-id')
 			})
 
 			it('should exhaust all retries and throw the last error', async () => {
-				const error = new Error('Persistent TLS failure')
-				vi.mocked(mockTransporter.sendMail).mockRejectedValue(error)
+				const finalError = new Error('Final TLS failure')
+				sendMail
+					.mockRejectedValueOnce(new Error('First TLS failure'))
+					.mockRejectedValueOnce(new Error('Second TLS failure'))
+					.mockRejectedValueOnce(finalError)
 
 				const promise = sendEmail({
 					from: 'sender@example.com',
 					message: 'Test message',
 					project: 'Test',
 				})
-				const assertion = expect(promise).rejects.toThrow(
-					'Persistent TLS failure'
-				)
+				const assertion = expect(promise).rejects.toBe(finalError)
 				await vi.advanceTimersByTimeAsync(3000)
 				await assertion
 
-				expect(nodemailer.createTransport).toHaveBeenCalledTimes(3)
+				// One shared connection, retried three times.
+				expect(nodemailer.createTransport).toHaveBeenCalledTimes(1)
 				expect(mockTransporter.sendMail).toHaveBeenCalledTimes(3)
 			})
+		})
+	})
+
+	describe('getEmailHealth', () => {
+		let mockTransporter: Transporter
+
+		beforeEach(() => {
+			vi.clearAllMocks()
+			resetEmailHealthCache()
+			mockTransporter = {
+				verify: vi.fn().mockResolvedValue(true),
+				close: vi.fn(),
+			} as unknown as Transporter
+			vi.mocked(nodemailer.createTransport).mockReturnValue(mockTransporter)
+		})
+
+		it('should report connected without closing the shared connection', async () => {
+			const result = await getEmailHealth()
+
+			expect(result.status).toBe('connected')
+			expect(result.responseTime).toMatch(/\d+ms/)
+			expect(mockTransporter.verify).toHaveBeenCalledTimes(1)
+			// The connection is kept alive for the app lifetime, not closed per check.
+			expect(mockTransporter.close).not.toHaveBeenCalled()
+		})
+
+		it('should report disconnected with the error message on failure', async () => {
+			vi.mocked(mockTransporter.verify).mockRejectedValue(
+				new Error('SMTP connection timeout')
+			)
+
+			const result = await getEmailHealth()
+
+			expect(result.status).toBe('disconnected')
+			expect(result.error).toBe('SMTP connection timeout')
+			expect(mockTransporter.close).not.toHaveBeenCalled()
+		})
+
+		it('should cache the result and not open a new SMTP login within the TTL', async () => {
+			await getEmailHealth()
+			await getEmailHealth()
+			await getEmailHealth()
+
+			// Only one real verify/login despite multiple calls.
+			expect(mockTransporter.verify).toHaveBeenCalledTimes(1)
+			expect(nodemailer.createTransport).toHaveBeenCalledTimes(1)
+		})
+
+		it('should de-duplicate concurrent checks into a single login', async () => {
+			const [a, b, c] = await Promise.all([
+				getEmailHealth(),
+				getEmailHealth(),
+				getEmailHealth(),
+			])
+
+			expect(a).toEqual(b)
+			expect(b).toEqual(c)
+			expect(mockTransporter.verify).toHaveBeenCalledTimes(1)
+		})
+
+		it('should re-check after the cache is reset', async () => {
+			await getEmailHealth()
+			resetEmailHealthCache()
+			await getEmailHealth()
+
+			expect(mockTransporter.verify).toHaveBeenCalledTimes(2)
 		})
 	})
 })

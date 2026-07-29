@@ -1,10 +1,18 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createServer } from 'node:http'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import request from 'supertest'
-import app from '../src/app.js'
+import app, { startServer } from '../src/app.js'
 
 vi.mock('../src/services/emailService.js', () => ({
-	createTransporter: vi.fn().mockReturnValue({}),
+	createTransporter: vi.fn().mockReturnValue({ close: vi.fn() }),
+	getTransporter: vi.fn().mockReturnValue({ close: vi.fn() }),
+	closeTransporter: vi.fn(),
 	verifyEmailConnection: vi.fn().mockResolvedValue(50),
+	getEmailHealth: vi.fn().mockResolvedValue({
+		status: 'connected',
+		responseTime: '50ms',
+		checkedAt: Date.now(),
+	}),
 }))
 
 vi.mock('../src/utils/helpers.js', () => ({
@@ -302,8 +310,34 @@ describe('Express App', () => {
 })
 
 describe('Server Lifecycle', () => {
+	const signals = ['SIGTERM', 'SIGINT'] as const
+	type TestSignal = (typeof signals)[number]
+	const originalListeners = new Map<
+		TestSignal,
+		((signal: TestSignal) => void)[]
+	>()
+	const server = createServer()
+
 	beforeEach(() => {
 		vi.clearAllMocks()
+		vi.spyOn(app, 'listen').mockImplementation((_port, onListening) => {
+			onListening?.()
+			return server
+		})
+		for (const signal of signals) {
+			originalListeners.set(signal, process.listeners(signal))
+		}
+	})
+
+	afterEach(() => {
+		for (const signal of signals) {
+			for (const listener of process.listeners(signal)) {
+				if (!originalListeners.get(signal)?.includes(listener)) {
+					process.removeListener(signal, listener)
+				}
+			}
+		}
+		vi.restoreAllMocks()
 	})
 
 	describe('startServer function', () => {
@@ -314,41 +348,26 @@ describe('Server Lifecycle', () => {
 		})
 
 		it('should verify email connection on startup', async () => {
-			const { startServer } = await import('../src/app.js')
-			const { createTransporter } =
-				await import('../src/services/emailService.js')
-
-			const originalEnv = process.env.NODE_ENV
-			process.env.NODE_ENV = 'test'
+			const { getTransporter } = await import('../src/services/emailService.js')
 
 			startServer()
 
-			await new Promise((resolve) => setTimeout(resolve, 10))
-
-			expect(createTransporter).toHaveBeenCalled()
-
-			process.env.NODE_ENV = originalEnv
+			expect(getTransporter).toHaveBeenCalled()
 		})
 	})
 
 	describe('Email verification on startup', () => {
 		it('should log success when email verification succeeds', async () => {
 			const { logWithTimestamp } = await import('../src/utils/helpers.js')
-			const { startServer } = await import('../src/app.js')
-
-			const originalEnv = process.env.NODE_ENV
-			process.env.NODE_ENV = 'test'
-
 			startServer()
 
-			await new Promise((resolve) => setTimeout(resolve, 50))
-
-			expect(logWithTimestamp).toHaveBeenCalledWith(
-				'info',
-				'Verifying email server connection...'
+			await vi.waitFor(() =>
+				expect(logWithTimestamp).toHaveBeenCalledWith(
+					'info',
+					'Email server connection verified',
+					50
+				)
 			)
-
-			process.env.NODE_ENV = originalEnv
 		})
 
 		it('should handle email verification failure gracefully', async () => {
@@ -365,18 +384,13 @@ describe('Server Lifecycle', () => {
 				.spyOn(console, 'error')
 				.mockImplementation(() => {})
 
-			const { startServer } = await import('../src/app.js')
-
-			const originalEnv = process.env.NODE_ENV
-			process.env.NODE_ENV = 'test'
-
 			startServer()
 
-			await new Promise((resolve) => setTimeout(resolve, 100))
-
-			expect(logWithTimestamp).toHaveBeenCalledWith(
-				'warn',
-				'Email server connection failed - email features may be unavailable'
+			await vi.waitFor(() =>
+				expect(logWithTimestamp).toHaveBeenCalledWith(
+					'warn',
+					'Email server connection failed - email features may be unavailable'
+				)
 			)
 
 			expect(consoleErrorSpy).toHaveBeenCalled()
@@ -387,11 +401,6 @@ describe('Server Lifecycle', () => {
 					message: 'SMTP connection failed',
 				})
 			)
-
-			vi.mocked(verifyEmailConnection).mockResolvedValue(50)
-
-			consoleErrorSpy.mockRestore()
-			process.env.NODE_ENV = originalEnv
 		})
 
 		it('should handle non-Error exceptions in email verification', async () => {
@@ -404,21 +413,11 @@ describe('Server Lifecycle', () => {
 				.spyOn(console, 'error')
 				.mockImplementation(() => {})
 
-			const { startServer } = await import('../src/app.js')
-
-			const originalEnv = process.env.NODE_ENV
-			process.env.NODE_ENV = 'test'
-
 			startServer()
 
-			await new Promise((resolve) => setTimeout(resolve, 100))
-
-			expect(consoleErrorSpy).toHaveBeenCalled()
-
-			vi.mocked(verifyEmailConnection).mockResolvedValue(50)
-
-			consoleErrorSpy.mockRestore()
-			process.env.NODE_ENV = originalEnv
+			await vi.waitFor(() =>
+				expect(consoleErrorSpy).toHaveBeenCalledWith('Unknown error')
+			)
 		})
 	})
 
@@ -429,34 +428,25 @@ describe('Server Lifecycle', () => {
 	})
 
 	describe('Graceful shutdown', () => {
-		it('should handle SIGTERM signal gracefully', async () => {
-			const sigtermListeners = process.listenerCount('SIGTERM')
-			const sigintListeners = process.listenerCount('SIGINT')
+		it.each(signals)(
+			'should close the transporter and server on %s',
+			async (signal) => {
+				const { closeTransporter } =
+					await import('../src/services/emailService.js')
+				const close = vi.spyOn(server, 'close').mockReturnValue(server)
+				startServer()
 
-			expect(sigtermListeners).toBeGreaterThan(0)
-			expect(sigintListeners).toBeGreaterThan(0)
-		})
+				const newListeners = process
+					.listeners(signal)
+					.filter(
+						(listener) => !originalListeners.get(signal)?.includes(listener)
+					)
+				expect(newListeners).toHaveLength(1)
+				newListeners[0](signal)
 
-		it('should register signal handlers on server start', async () => {
-			const { startServer } = await import('../src/app.js')
-
-			const originalEnv = process.env.NODE_ENV
-			process.env.NODE_ENV = 'test'
-
-			const sigtermBefore = process.listenerCount('SIGTERM')
-			const sigintBefore = process.listenerCount('SIGINT')
-
-			startServer()
-
-			await new Promise((resolve) => setTimeout(resolve, 50))
-
-			const sigtermAfter = process.listenerCount('SIGTERM')
-			const sigintAfter = process.listenerCount('SIGINT')
-
-			expect(sigtermAfter).toBeGreaterThanOrEqual(sigtermBefore)
-			expect(sigintAfter).toBeGreaterThanOrEqual(sigintBefore)
-
-			process.env.NODE_ENV = originalEnv
-		})
+				expect(closeTransporter).toHaveBeenCalledOnce()
+				expect(close).toHaveBeenCalledOnce()
+			}
+		)
 	})
 })

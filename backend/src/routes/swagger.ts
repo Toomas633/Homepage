@@ -34,7 +34,7 @@ router.use(
 	})
 )
 
-router.get('/api/swagger-ui.json', (_req: Request, res: Response) => {
+router.get('/swagger-ui.json', (_req: Request, res: Response) => {
 	res.setHeader('Content-Type', 'application/json')
 	res.send(swaggerSpec)
 })

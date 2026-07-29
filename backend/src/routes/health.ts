@@ -1,9 +1,6 @@
 import { Router } from 'express'
 import type { Request, Response } from 'express'
-import {
-	createTransporter,
-	verifyEmailConnection,
-} from '../services/emailService.js'
+import { getEmailHealth } from '../services/emailService.js'
 import { healthRateLimiter } from '../middleware/rateLimiter.js'
 import { HealthResponse } from '../types/index.js'
 
@@ -20,36 +17,32 @@ router.get(
 	async (_req: Request, res: Response<HealthResponse>) => {
 		const timestamp = new Date().toISOString()
 
-		try {
-			const transporter = createTransporter()
-			const emailCheckDuration = await verifyEmailConnection(
-				transporter,
-				undefined,
-				0
-			)
+		// Uses a cached check so repeated polling does not open a new SMTP login
+		// each time (which can trip the mail server's fail2ban during an outage).
+		const email = await getEmailHealth()
 
+		if (email.status === 'connected') {
 			res.status(200).json({
 				status: 'healthy',
 				timestamp,
 				version: APP_VERSION,
 				email: {
 					status: 'connected',
-					responseTime: `${emailCheckDuration}ms`,
+					responseTime: email.responseTime,
 				},
 			})
-		} catch (error) {
-			const errorMessage =
-				error instanceof Error ? error.message : 'Unknown error'
-			res.status(200).json({
-				status: 'degraded',
-				timestamp,
-				version: APP_VERSION,
-				email: {
-					status: 'disconnected',
-					error: errorMessage,
-				},
-			})
+			return
 		}
+
+		res.status(200).json({
+			status: 'degraded',
+			timestamp,
+			version: APP_VERSION,
+			email: {
+				status: 'disconnected',
+				error: email.error,
+			},
+		})
 	}
 )
 

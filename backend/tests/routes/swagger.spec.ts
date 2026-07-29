@@ -1,17 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import request from 'supertest'
 import express from 'express'
-import swaggerUi from 'swagger-ui-express'
-import { swaggerSpec } from '../../src/config/swagger.js'
+import swaggerRouter from '../../src/routes/swagger.js'
 
 describe('Swagger Documentation Routes', () => {
 	const app = express()
 
-	app.use('/api/swagger-ui', swaggerUi.serve, swaggerUi.setup(swaggerSpec))
-	app.get('/api/swagger-ui.json', (_req, res) => {
-		res.setHeader('Content-Type', 'application/json')
-		res.send(swaggerSpec)
-	})
+	app.use('/api', swaggerRouter)
 
 	describe('GET /api/swagger-ui.json', () => {
 		it('should return OpenAPI specification as JSON', async () => {

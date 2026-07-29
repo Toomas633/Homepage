@@ -1,9 +1,13 @@
 /// <reference types="node" />
 import nodemailer from 'nodemailer'
 import type { Transporter, SentMessageInfo } from 'nodemailer'
+import type SMTPPool from 'nodemailer/lib/smtp-pool/index.js'
 import { config } from '../config/env.js'
 
-const DEFAULT_SMTP_TIMEOUT_MS = 5000
+const CONNECTION_TIMEOUT_MS = 10000
+const GREETING_TIMEOUT_MS = 10000
+const SOCKET_TIMEOUT_MS = 20000
+const VERIFY_TIMEOUT_MS = 15000
 
 const withTimeout = async <T>(
 	promise: Promise<T>,
@@ -27,13 +31,16 @@ const withTimeout = async <T>(
 }
 
 export const createTransporter = (): Transporter => {
-	return nodemailer.createTransport({
+	const options: SMTPPool.Options = {
+		pool: true,
+		maxConnections: 1,
+		maxMessages: Infinity,
 		host: config.email.host,
 		port: config.email.port,
 		requireTLS: config.email.requireTLS,
-		connectionTimeout: DEFAULT_SMTP_TIMEOUT_MS,
-		greetingTimeout: DEFAULT_SMTP_TIMEOUT_MS,
-		socketTimeout: DEFAULT_SMTP_TIMEOUT_MS * 2,
+		connectionTimeout: CONNECTION_TIMEOUT_MS,
+		greetingTimeout: GREETING_TIMEOUT_MS,
+		socketTimeout: SOCKET_TIMEOUT_MS,
 		auth: {
 			user: config.email.user,
 			pass: config.email.password,
@@ -41,39 +48,112 @@ export const createTransporter = (): Transporter => {
 		tls: {
 			servername: config.email.host,
 			rejectUnauthorized: config.email.tlsRejectUnauthorized,
-			session: false,
 		},
-	})
+	}
+	return nodemailer.createTransport(options)
+}
+
+let sharedTransporter: Transporter | undefined
+
+export const getTransporter = (): Transporter => {
+	sharedTransporter ??= createTransporter()
+	return sharedTransporter
+}
+
+export const closeTransporter = (): void => {
+	if (sharedTransporter) {
+		sharedTransporter.close()
+		sharedTransporter = undefined
+	}
 }
 
 const RETRY_DELAY_MS = 1500
 const MAX_RETRIES = 2
 
+const retrySmtp = async <T>(
+	operation: () => Promise<T>,
+	retriesRemaining: number
+): Promise<T> => {
+	try {
+		return await operation()
+	} catch (error) {
+		if (retriesRemaining === 0) {
+			throw error
+		}
+		await new Promise<void>((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
+		return retrySmtp(operation, retriesRemaining - 1)
+	}
+}
+
 export const verifyEmailConnection = async (
 	transporter: Transporter,
-	timeoutMs = DEFAULT_SMTP_TIMEOUT_MS,
+	timeoutMs = VERIFY_TIMEOUT_MS,
 	maxRetries = MAX_RETRIES
 ): Promise<number> => {
-	const start = Date.now()
-	let lastError: unknown
-
-	for (let attempt = 0; attempt <= maxRetries; attempt++) {
-		try {
-			await withTimeout(
-				transporter.verify(),
-				timeoutMs,
-				'SMTP connection timeout'
-			)
-			return Date.now() - start
-		} catch (error) {
-			lastError = error
-			if (attempt < maxRetries) {
-				await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
-			}
-		}
+	if (!Number.isSafeInteger(maxRetries) || maxRetries < 0) {
+		throw new RangeError('SMTP retry count must be a non-negative safe integer')
 	}
 
-	throw lastError
+	const start = Date.now()
+	await retrySmtp(
+		() =>
+			withTimeout(transporter.verify(), timeoutMs, 'SMTP connection timeout'),
+		maxRetries
+	)
+	return Date.now() - start
+}
+
+const HEALTH_CACHE_TTL_MS = 30000
+
+export interface EmailHealthStatus {
+	status: 'connected' | 'disconnected'
+	responseTime?: string
+	error?: string
+	checkedAt: number
+}
+
+let cachedHealth: EmailHealthStatus | undefined
+let pendingCheck: Promise<EmailHealthStatus> | undefined
+
+const runEmailHealthCheck = async (): Promise<EmailHealthStatus> => {
+	try {
+		const duration = await verifyEmailConnection(
+			getTransporter(),
+			VERIFY_TIMEOUT_MS,
+			0
+		)
+		cachedHealth = {
+			status: 'connected',
+			responseTime: `${duration}ms`,
+			checkedAt: Date.now(),
+		}
+	} catch (error) {
+		cachedHealth = {
+			status: 'disconnected',
+			error: error instanceof Error ? error.message : 'Unknown error',
+			checkedAt: Date.now(),
+		}
+	}
+	return cachedHealth
+}
+
+export const getEmailHealth = async (): Promise<EmailHealthStatus> => {
+	if (
+		cachedHealth &&
+		Date.now() - cachedHealth.checkedAt < HEALTH_CACHE_TTL_MS
+	) {
+		return cachedHealth
+	}
+	pendingCheck ??= runEmailHealthCheck().finally(() => {
+		pendingCheck = undefined
+	})
+	return pendingCheck
+}
+
+export const resetEmailHealthCache = (): void => {
+	cachedHealth = undefined
+	pendingCheck = undefined
+	closeTransporter()
 }
 
 interface SendEmailParams {
@@ -87,26 +167,14 @@ export const sendEmail = async ({
 	message,
 	project,
 }: SendEmailParams): Promise<SentMessageInfo> => {
-	let lastError: unknown
-
-	for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-		try {
-			const transporter = createTransporter()
-			const mailOptions = {
-				from: config.email.user,
-				to: config.email.to,
-				subject: project,
-				text: message,
-				replyTo: from,
-			}
-			return await transporter.sendMail(mailOptions)
-		} catch (error) {
-			lastError = error
-			if (attempt < MAX_RETRIES) {
-				await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
-			}
-		}
+	const transporter = getTransporter()
+	const mailOptions = {
+		from: config.email.user,
+		to: config.email.to,
+		subject: project,
+		text: message,
+		replyTo: from,
 	}
 
-	throw lastError
+	return retrySmtp(() => transporter.sendMail(mailOptions), MAX_RETRIES)
 }

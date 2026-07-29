@@ -1,18 +1,19 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import request from 'supertest'
 import express from 'express'
-import { emailRateLimiter } from '../../src/middleware/rateLimiter'
 
 describe('Rate Limiter Middleware', () => {
 	let app: express.Application
 
-	beforeEach(() => {
+	beforeEach(async () => {
+		vi.resetModules()
+		const { emailRateLimiter } =
+			await import('../../src/middleware/rateLimiter.js')
 		app = express()
 		app.use('/api/email', emailRateLimiter)
 		app.post('/api/email', (_req, res) => {
 			res.json({ success: true })
 		})
-		vi.clearAllMocks()
 	})
 
 	it('should allow requests within the rate limit', async () => {
