@@ -39,6 +39,12 @@
 				value="demos" />
 			<v-list-item
 				class="nav-item"
+				prepend-icon="mdi-server"
+				title="Homelab"
+				value="homelab"
+				to="/homelab" />
+			<v-list-item
+				class="nav-item"
 				prepend-icon="mdi-card-account-mail"
 				title="Contact"
 				value="contact"
