@@ -18,8 +18,9 @@ import { tag, shadows, box, label } from './shared'
 
 /* ------------------------------------------------------------------ */
 /* Infitronic INSV1001 power strip, slot 15: black aluminium extruded  */
-/* 1U profile, plain front with a red two-pole illuminated rocker,     */
-/* all 8 Schuko sockets on the REAR with the cable feed at the back    */
+/* 1U profile, front face carries the illuminated two-pole rocker and  */
+/* INFITRONIC branding; all 8 Schuko sockets and the cable feed are on */
+/* the REAR face                                                       */
 /* ------------------------------------------------------------------ */
 
 export function buildPowerBar(): Group {
@@ -43,31 +44,31 @@ export function buildPowerBar(): Group {
 		group.add(ridge)
 	}
 
-	// red illuminated two-pole rocker switch centred on the front, set in
-	// a black bezel frame
+	// two-pole illuminated rocker switch centred on the front: black
+	// rocker in a black bezel frame with a soft green glow when powered
 	const rockerFrame = box(0.03, 0.022, 0.004, plastic('#0a0a0c', 0.5))
 	rockerFrame.position.set(0, 0, 0.0055)
 	group.add(rockerFrame)
-	const rocker = box(0.022, 0.015, 0.004, ledMaterial('#e8271c'))
+	const rocker = box(0.022, 0.015, 0.004, plastic('#17181b', 0.45))
 	rocker.rotation.x = -0.12
 	rocker.position.set(0, 0, 0.0075)
 	group.add(rocker)
-	const rockerLine = box(0.0012, 0.009, 0.001, plastic('#7a120c', 0.4))
-	rockerLine.rotation.x = -0.12
-	rockerLine.position.set(-0.006, 0, 0.0097)
-	group.add(rockerLine)
+	const glow = box(0.014, 0.0045, 0.001, ledMaterial('#58d97e'))
+	glow.rotation.x = -0.12
+	glow.position.set(0, -0.0035, 0.0096)
+	group.add(glow)
 
-	// INFITRONIC branding printed left of the switch
-	const brand = label('INFITRONIC', 0.052, 0.008, {
-		fg: '#c9ccd2',
+	// INFITRONIC branding printed white left of the switch
+	const brand = label('INFITRONIC', 0.06, 0.009, {
+		fg: '#e9ebee',
 		font: 'bold 30px Arial',
 		width: 256,
 		height: 40,
 	})
-	brand.position.set(-0.085, 0, 0.0052)
+	brand.position.set(-0.09, 0, 0.0052)
 	group.add(brand)
 	const model = label('INSV1001 · 3680W 16A', 0.045, 0.005, {
-		fg: '#5a5c62',
+		fg: '#6c6f76',
 		font: '20px Arial',
 		width: 320,
 		height: 36,
