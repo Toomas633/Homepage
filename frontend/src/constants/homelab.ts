@@ -92,9 +92,10 @@ export const homelabComponents: HomelabComponent[] = [
 			href: 'https://www.amazon.de/-/en/Infitronic-INSV1001-Aluminium-Distribution-Network/dp/B08MKSK5TL',
 		},
 		specs: [
-			{ label: 'Outlets', value: '9× Schuko sockets' },
+			{ label: 'Outlets', value: '8× Schuko sockets (rear)' },
 			{ label: 'Switch', value: 'Illuminated 2-pole power switch' },
-			{ label: 'Housing', value: 'Aluminium, 1U 19" rack mount' },
+			{ label: 'Rating', value: '3680 W / 16 A, 2 m rear cable feed' },
+			{ label: 'Housing', value: 'Black aluminium, 1U 19" rack mount' },
 		],
 		services: [],
 	},
