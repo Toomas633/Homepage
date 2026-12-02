@@ -17,11 +17,15 @@ import { OPENING_W, slotY, U } from '../rack'
 import { tag, shadows, box, label } from './shared'
 
 /* ------------------------------------------------------------------ */
-/* Infitronic INSV1001 power strip, slot 15: black aluminium extruded  */
-/* 1U profile, front face carries the illuminated two-pole rocker and  */
-/* INFITRONIC branding; all 8 Schuko sockets and the cable feed are on */
-/* the REAR face                                                       */
+/* Infitronic INSV1001 power strip, slot 15, modelled from the product */
+/* photo: black aluminium 1U bar with light-blue trim strips along the */
+/* top and bottom front edges, the white INFITRONIC infinity logo on   */
+/* the left, a long white spec sticker across the middle and a BLUE    */
+/* illuminated rocker switch (vertical, I/O) near the right end. All 8 */
+/* Schuko sockets and the cable feed are on the REAR face.             */
 /* ------------------------------------------------------------------ */
+
+const TRIM_BLUE = '#4fb8e8'
 
 export function buildPowerBar(): Group {
 	const group = new Group()
@@ -37,55 +41,100 @@ export function buildPowerBar(): Group {
 	body.position.set(0, 0, -bodyD / 2 + 0.004)
 	group.add(body)
 
-	// extrusion ridge lines running along the front face top and bottom
+	// light-blue trim strips running along the front face top and bottom
+	// edges, as on the real unit
+	const trimMat = plastic(TRIM_BLUE, 0.45)
 	for (const side of [-1, 1]) {
-		const ridge = box(bodyW, 0.0015, 0.0008, plastic('#0d0e10', 0.4))
-		ridge.position.set(0, side * (bodyH / 2 - 0.004), 0.0045)
-		group.add(ridge)
+		const trim = box(bodyW, 0.0022, 0.001, trimMat)
+		trim.position.set(0, side * (bodyH / 2 - 0.0028), 0.0045)
+		group.add(trim)
 	}
 
-	// two-pole illuminated rocker switch centred on the front: black
-	// rocker in a black bezel frame with a soft green glow when powered
-	const rockerFrame = box(0.03, 0.022, 0.004, plastic('#0a0a0c', 0.5))
-	rockerFrame.position.set(0, 0, 0.0055)
-	group.add(rockerFrame)
-	const rocker = box(0.022, 0.015, 0.004, plastic('#17181b', 0.45))
-	rocker.rotation.x = -0.12
-	rocker.position.set(0, 0, 0.0075)
-	group.add(rocker)
-	const glow = box(0.014, 0.0045, 0.001, ledMaterial('#58d97e'))
-	glow.rotation.x = -0.12
-	glow.position.set(0, -0.0035, 0.0096)
-	group.add(glow)
-
-	// INFITRONIC branding printed white left of the switch
-	const brand = label('INFITRONIC', 0.06, 0.009, {
-		fg: '#e9ebee',
-		font: 'bold 30px Arial',
-		width: 256,
-		height: 40,
+	// INFITRONIC logo on the left: white ring with the infinity mark and
+	// the brand name printed underneath
+	const logoRing = new Mesh(
+		new TorusGeometry(0.0062, 0.0008, 8, 32),
+		plastic('#f2f3f5', 0.35)
+	)
+	logoRing.position.set(-bodyW / 2 + 0.034, 0.0045, 0.0048)
+	group.add(logoRing)
+	const logoInfinity = label('∞', 0.009, 0.0075, {
+		fg: '#f2f3f5',
+		font: 'bold 44px Arial',
+		width: 64,
+		height: 56,
 	})
-	brand.position.set(-0.09, 0, 0.0052)
-	group.add(brand)
-	const model = label('INSV1001 · 3680W 16A', 0.045, 0.005, {
-		fg: '#6c6f76',
-		font: '20px Arial',
-		width: 320,
+	logoInfinity.position.set(-bodyW / 2 + 0.034, 0.0045, 0.005)
+	group.add(logoInfinity)
+	const brand = label('INFITRONIC', 0.034, 0.005, {
+		fg: '#f2f3f5',
+		font: 'bold 26px Arial',
+		width: 224,
 		height: 36,
 	})
-	model.position.set(0.09, 0, 0.0052)
-	group.add(model)
+	brand.position.set(-bodyW / 2 + 0.034, -0.0075, 0.005)
+	group.add(brand)
 
-	// front panel screws near the ends
-	for (const side of [-1, 1]) {
-		const screw = new Mesh(
-			new CylinderGeometry(0.0028, 0.0028, 0.0015, 12),
-			steel('#8d939c', 0.35)
-		)
-		screw.rotation.x = Math.PI / 2
-		screw.position.set(side * (bodyW / 2 - 0.012), 0, 0.0045)
-		group.add(screw)
-	}
+	// long white spec sticker across the middle of the face
+	const sticker = label(
+		'INSV1001  19" 1U RACK POWER DISTRIBUTION UNIT',
+		0.2,
+		0.0165,
+		{
+			bg: '#eef0f2',
+			fg: '#1a1b1e',
+			font: 'bold 26px Arial',
+			width: 1024,
+			height: 56,
+		}
+	)
+	sticker.position.set(-0.025, 0.0015, 0.005)
+	group.add(sticker)
+	const stickerSmall = label(
+		'230V~ 50/60Hz · 16A MAX 3680W · 8 SOCKETS REAR · DESIGNED IN GERMANY',
+		0.19,
+		0.004,
+		{
+			fg: '#3a3c40',
+			font: '18px Arial',
+			width: 1024,
+			height: 28,
+		}
+	)
+	stickerSmall.position.set(-0.025, -0.0065, 0.0056)
+	group.add(stickerSmall)
+
+	// BLUE illuminated two-pole rocker near the right end, mounted
+	// vertically (I on top, O below) in a black bezel with blue trim
+	const switchX = bodyW / 2 - 0.055
+	const blueFrame = box(0.021, 0.0305, 0.0035, plastic(TRIM_BLUE, 0.45))
+	blueFrame.position.set(switchX, 0, 0.005)
+	group.add(blueFrame)
+	const bezel = box(0.017, 0.0265, 0.004, plastic('#0a0a0c', 0.5))
+	bezel.position.set(switchX, 0, 0.0056)
+	group.add(bezel)
+	const rocker = box(0.012, 0.021, 0.004, ledMaterial('#2f7fd4'))
+	rocker.rotation.x = -0.1
+	rocker.position.set(switchX, 0, 0.0074)
+	group.add(rocker)
+	const markOn = label('|', 0.004, 0.005, {
+		fg: '#eef2f6',
+		font: 'bold 30px Arial',
+		width: 32,
+		height: 40,
+	})
+	markOn.rotation.x = -0.1
+	markOn.position.set(switchX, 0.0055, 0.0096)
+	group.add(markOn)
+	const markOff = label('O', 0.005, 0.005, {
+		fg: '#eef2f6',
+		font: 'bold 26px Arial',
+		width: 36,
+		height: 40,
+	})
+	markOff.rotation.x = -0.1
+	markOff.position.set(switchX, -0.0055, 0.0098)
+	group.add(markOff)
 
 	// 8 recessed Schuko sockets across the REAR face
 	const cupMat = plastic('#0b0b0d', 0.55)
@@ -143,11 +192,17 @@ export function buildPowerBar(): Group {
 	leadBend.position.set(bodyW / 2 - 0.018, -0.021, rearZ - 0.052)
 	group.add(leadBend)
 
-	// black steel mounting brackets bolted to both ends
+	// black steel mounting brackets bolted to both ends, each with three
+	// oval mounting slots as on the real unit
 	for (const side of [-1, 1]) {
 		const ear = box(0.018, bodyH, 0.002, paintedSteel('#141518', 0.5))
 		ear.position.set(side * (OPENING_W / 2 + 0.004), 0, 0.003)
 		group.add(ear)
+		for (let i = -1; i <= 1; i++) {
+			const slot = box(0.009, 0.0045, 0.0008, plastic('#030304', 0.3))
+			slot.position.set(side * (OPENING_W / 2 + 0.004), i * 0.0115, 0.0042)
+			group.add(slot)
+		}
 		const arm = box(0.002, bodyH, 0.03, paintedSteel('#141518', 0.5))
 		arm.position.set(side * (bodyW / 2 + 0.001), 0, -0.013)
 		group.add(arm)
